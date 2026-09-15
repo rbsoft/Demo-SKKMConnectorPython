@@ -1,0 +1,36 @@
+# Настройки инструментов демо. Зависимости — в requirements.txt.
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Имена полей и методов повторяют эталонную реализацию, а не PEP 8.
+"demo/examples/**" = ["N", "E402"]
+
+[tool.ruff.lint.isort]
+# Порядок импортов как в репозитории коннектора: примеры совпадают с ним строка в строку.
+known-first-party = ["demo", "rbsoftskkm"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["demo"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = "demo.*"
+disallow_untyped_defs = false
+
+# В пакете коннектора нет маркера py.typed, но аннотации в нём полные.
+[[tool.mypy.overrides]]
+module = "rbsoftskkm.*"
+follow_untyped_imports = true
