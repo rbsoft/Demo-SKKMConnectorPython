@@ -3,20 +3,46 @@
 from __future__ import annotations
 
 import traceback
-from datetime import timedelta
-from typing import Optional
+from pathlib import Path
+from typing import cast
 
-from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QMouseEvent, QPainter
+from PySide6.QtCore import (
+    QDate,
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    Signal,
+)
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QGuiApplication,
+    QIcon,
+    QMouseEvent,
+    QPainter,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
+    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -28,100 +54,149 @@ from PySide6.QtWidgets import (
 )
 
 from demo import app as theme
-from demo.connection_settings import DATE_FORMAT, ConnectionSettings, today
+from demo.connection_settings import ConnectionSettings
+from demo.connector import DemoConnector
 from demo.response_text import format_response
 from demo.ui import doc_lookup, example_source
+from demo.ui.date_field import DateField
 from demo.ui.example_host import ExampleItem, ExampleRunner, ExampleTreeNode, build_tree
+from demo.ui.help_page import HelpPage
 from demo.ui.json_highlighter import JsonHighlighter
 from demo.ui.python_highlighter import PythonHighlighter
-from rbsoftskkm import SkkmConnector
+from rbsoftskkm import KmConfirmationType, MarkingPlannedStatus, MeasureOfQuantity
 
 ITEM_ROLE = Qt.ItemDataRole.UserRole
-METHOD_ROLE = Qt.ItemDataRole.UserRole + 1
-METHOD_COLUMN_WIDTH = 44
+RESOURCES = Path(__file__).resolve().parent / "resources"
+DEVICE_TIP = "Откройте список, чтобы получить ККТ с сервера"
 
 
 class RequestDelegate(QStyledItemDelegate):
-    """Лист дерева: слева метка метода цветом, справа название запроса."""
+    """Имя метода и описание на отдельных строках дерева."""
 
-    def paint(  # noqa: N802 - имя из Qt
-        self,
-        painter: QPainter,
-        option: QStyleOptionViewItem,
-        index: QModelIndex | QPersistentModelIndex,
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:
+        return QSize(180, 40 if index.data(ITEM_ROLE) is not None else 28)
+
+    def paint(
+        self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
     ) -> None:
-        method = index.data(METHOD_ROLE)
-        if not method:
+        example = index.data(ITEM_ROLE)
+        if not isinstance(example, ExampleItem):
             super().paint(painter, option, index)
             return
-
-        style_option = QStyleOptionViewItem(option)
-        self.initStyleOption(style_option, index)
-        style_option.text = ""
-        widget = style_option.widget
-        style = widget.style() if widget is not None else QApplication.style()
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, style_option, painter, widget)
-
-        rect = style_option.rect
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
         painter.save()
-
-        method_font = QFont(style_option.font)
-        method_font.setPointSizeF(max(7.0, method_font.pointSizeF() - 1))
-        method_font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(method_font)
-        painter.setPen(QColor(theme.METHOD_TEXT_COLORS.get(str(method), theme.METHOD_TEXT_COLORS["POST"])))
-        painter.drawText(
-            rect.adjusted(4, 0, 0, 0),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            str(method),
-        )
-
-        painter.setFont(style_option.font)
+        font = QFont(option.font)
+        font.setPixelSize(14)
+        painter.setFont(font)
         painter.setPen(QColor(theme.PRIMARY_TEXT))
-        title_rect = rect.adjusted(METHOD_COLUMN_WIDTH, 0, -6, 0)
-        title = QFontMetrics(style_option.font).elidedText(
-            str(index.data(Qt.ItemDataRole.DisplayRole)),
-            Qt.TextElideMode.ElideRight,
-            title_rect.width(),
+        rect = option.rect.adjusted(6, 3, -8, 0)
+        title = example.DisplayName + "()"
+        painter.drawText(
+            rect.x(), rect.y() + 15, QFontMetrics(font).elidedText(title, Qt.TextElideMode.ElideRight, rect.width())
         )
-        painter.drawText(title_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), title)
+        font.setPixelSize(13)
+        painter.setFont(font)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        painter.setPen(QColor("#BDD6EE" if selected else "#8E8E98"))
+        painter.drawText(
+            rect.x(),
+            rect.y() + 31,
+            QFontMetrics(font).elidedText(example.Title, Qt.TextElideMode.ElideRight, rect.width()),
+        )
         painter.restore()
+
+
+class DeviceComboBox(QComboBox):
+    opened = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(32)
+
+    def showPopup(self) -> None:
+        self.opened.emit()
+        super().showPopup()
+
+    def show_loaded_devices(self) -> None:
+        super().showPopup()
 
 
 class WorkerSignals(QObject):
     finished = Signal(object)
-    failed = Signal(str)
 
 
 class ExampleWorker(QRunnable):
     """Запрос выполняется в рабочем потоке, интерфейс не подвисает."""
 
-    def __init__(self, example: ExampleItem) -> None:
+    def __init__(self, example: ExampleItem, session: DemoConnector) -> None:
         super().__init__()
         self.example = example
+        self.session = session
         self.signals = WorkerSignals()
 
     def run(self) -> None:
         try:
-            self.signals.finished.emit(ExampleRunner.invoke(self.example))
+            with self.session:
+                kkm = ExampleRunner.invoke(self.example)
+                response = "\n".join(self.example.Instance.output).rstrip()
+                if not self.example.Instance.ConnectorMethod:
+                    response = format_response(kkm)
+                guid = kkm.RequestKmGuid if kkm.ErrorCode == 0 else ""
+                result = (response, kkm.ErrorCode, guid)
         except Exception:
-            self.signals.failed.emit(traceback.format_exc())
+            result = (traceback.format_exc(), -1, "")
+        self.signals.finished.emit((self.example, *result))
+
+
+class DeviceListWorker(QRunnable):
+    """Загружает список ККТ, не блокируя окно демо."""
+
+    def __init__(self, address: tuple[str, str], version: int) -> None:
+        super().__init__()
+        self.address = address
+        self.version = version
+        self.signals = WorkerSignals()
+
+    def run(self) -> None:
+        try:
+            settings = ConnectionSettings(Address=self.address[0], Token=self.address[1])
+            with DemoConnector() as connector:
+                connector.Host, connector.Port, connector.UseHttps = settings.server_address()
+                connector.Token = settings.Token
+                connector.GetDeviceList()
+                if not connector.Ok:
+                    raise RuntimeError(f"Код ошибки: {connector.ErrorCode} {connector.ErrorDescription}")
+                names = [device.DeviceName for device in connector.Devices if device.DeviceName]
+            result = (names, "")
+        except Exception as error:
+            result = ([], str(error))
+        self.signals.finished.emit((self.version, self.address, *result))
 
 
 class MainWindow(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Демо SkkmConnector")
+        self.setObjectName("mainWindow")
+        self.setWindowIcon(QIcon(str(RESOURCES / "icons" / "skkmconnector.ico")))
         self.resize(1200, 740)
         self.setMinimumSize(880, 520)
 
         self._connection = ConnectionSettings()
-        self._selected: Optional[ExampleItem] = None
+        self._selected: ExampleItem | None = None
+        self._results: dict[ExampleItem, tuple[str, str, str]] = {}
+        self._session: DemoConnector | None = None
         self._current_source = ""
-        self._last_tip: Optional[str] = None
+        self._last_tip: str | None = None
+        self._device_version = 0
         self._pool = QThreadPool.globalInstance()
 
         self._build_ui()
+        self._build_parameter_fields()
         self._load_examples()
 
     # ----------------------------------------------------------- интерфейс
@@ -133,61 +208,112 @@ class MainWindow(QWidget):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(6)
         splitter.addWidget(self._build_left_panel())
-        splitter.addWidget(self._build_right_panel())
+        self._content = QStackedWidget()
+        self._examples_panel = self._build_right_panel()
+        self._help_page: HelpPage | None = None
+        self._content.addWidget(self._examples_panel)
+        splitter.addWidget(self._content)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
+        splitter.setChildrenCollapsible(False)
         splitter.setSizes([290, 900])
         root.addWidget(splitter)
 
     def _build_left_panel(self) -> QWidget:
+        sidebar = QWidget()
+        sidebar.setMinimumWidth(230)
+        sidebar.setMaximumWidth(440)
+        outer = QVBoxLayout(sidebar)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+
+        about = QFrame()
+        about.setProperty("panel", True)
+        about.setFixedHeight(40)
+        about_layout = QHBoxLayout(about)
+        about_layout.setContentsMargins(12, 5, 8, 5)
+        about_layout.addWidget(section_label("О ПРОГРАММЕ"))
+        about_layout.addStretch(1)
+        help_button = QPushButton()
+        help_button.setIcon(theme.symbol_icon("info"))
+        help_button.setProperty("iconButton", True)
+        help_button.setFixedSize(28, 28)
+        help_button.setAccessibleName("О программе")
+        help_button.setToolTip("Открыть встроенную справку")
+        help_button.clicked.connect(self._show_about)
+        about_layout.addWidget(help_button)
+        outer.addWidget(about)
+
         panel = QFrame()
         panel.setProperty("panel", True)
-        panel.setMinimumWidth(230)
-        panel.setMaximumWidth(440)
-
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(6)
-
+        outer.addWidget(panel, 1)
         layout.addWidget(section_label("ПОДКЛЮЧЕНИЕ"))
-
-        self._host = line_edit("Хост, напр. localhost", "localhost")
-        self._port = line_edit("Порт", "4398")
-        self._port.setFixedWidth(88)
-        layout.addLayout(row(self._host, self._port))
-
+        self._address = line_edit("Адрес сервера, напр. localhost:4398", "localhost")
+        layout.addWidget(self._address)
         self._token = line_edit("Токен (api_key)")
         layout.addWidget(self._token)
-
-        self._device = line_edit("Имя ККМ, напр. Emu", "Emu")
+        self._device = DeviceComboBox()
+        self._device.setEditable(True)
+        self._device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._device.setPlaceholderText("Имя ККТ")
+        if device_editor := self._device.lineEdit():
+            device_editor.setPlaceholderText("Имя ККТ")
+        self._device.setToolTip(DEVICE_TIP)
+        self._device.opened.connect(self._load_devices)
+        self._address.textChanged.connect(self._device_connection_changed)
+        self._token.textChanged.connect(self._device_connection_changed)
         layout.addWidget(self._device)
 
         self._cashier = line_edit("Кассир, напр. Иванов А.И.")
         self._cashier_vatin = line_edit("ИНН кассира")
-        self._cashier_vatin.setFixedWidth(140)
-        layout.addLayout(row(self._cashier, self._cashier_vatin))
-
+        self._cashier_vatin.setFixedWidth(116)
+        self._cashier_row = QWidget()
+        self._cashier_row.setLayout(row(self._cashier, self._cashier_vatin))
+        layout.addWidget(self._cashier_row)
         self._document_id = line_edit("Id документа (DocId / taskId)")
         layout.addWidget(self._document_id)
+        self._from = DateField("С (необяз.)")
+        self._to = DateField("По (необяз.)")
+        self._from.textChanged.connect(self._limit_period)
+        self._to.textChanged.connect(self._limit_period)
+        self._limit_period()
+        self._date_row = QWidget()
+        self._date_row.setLayout(row(self._from, self._to))
+        layout.addWidget(self._date_row)
+        for widget in (self._cashier_row, self._document_id, self._date_row):
+            widget.hide()
 
-        self._from = line_edit("С (yyyy-MM-dd)", (today() - timedelta(days=7)).strftime(DATE_FORMAT))
-        self._to = line_edit("По (yyyy-MM-dd)", today().strftime(DATE_FORMAT))
-        self._to.setFixedWidth(140)
-        layout.addLayout(row(self._from, self._to))
+        self._parameters = QScrollArea()
+        self._parameters.setWidgetResizable(True)
+        self._parameters.setMaximumHeight(320)
+        self._parameters.setFrameShape(QFrame.Shape.NoFrame)
+        self._parameters_content = QWidget()
+        self._parameters_layout = QVBoxLayout(self._parameters_content)
+        self._parameters_layout.setContentsMargins(0, 0, 0, 0)
+        self._parameters_layout.setSpacing(6)
+        self._parameters_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._parameters.setWidget(self._parameters_content)
+        self._parameters.hide()
+        layout.addWidget(self._parameters)
 
         collection = section_label("КОЛЛЕКЦИЯ")
-        collection.setContentsMargins(0, 8, 0, 0)
+        collection.setContentsMargins(0, 4, 0, 0)
         layout.addWidget(collection)
-
         self._tree = QTreeWidget()
         self._tree.setHeaderHidden(True)
-        self._tree.setIndentation(14)
-        self._tree.setUniformRowHeights(True)
+        self._tree.setIndentation(16)
+        self._tree.setUniformRowHeights(False)
         self._tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._tree.setVerticalScrollMode(QTreeWidget.ScrollMode.ScrollPerPixel)
+        self._tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._tree.setItemDelegate(RequestDelegate(self._tree))
         self._tree.currentItemChanged.connect(self._on_example_selected)
+        self._tree.itemClicked.connect(self._on_example_selected)
         layout.addWidget(self._tree, 1)
-        return panel
+        return sidebar
 
     def _build_right_panel(self) -> QWidget:
         container = QWidget()
@@ -201,12 +327,6 @@ class MainWindow(QWidget):
         header_layout.setContentsMargins(12, 8, 12, 8)
         header_layout.setSpacing(10)
 
-        self._method_pill = QLabel("")
-        self._method_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._method_pill.setMinimumWidth(58)
-        self._method_pill.setVisible(False)
-        header_layout.addWidget(self._method_pill)
-
         self._request_title = QLabel("Выберите запрос")
         title_font = QFont()
         title_font.setBold(True)
@@ -214,7 +334,7 @@ class MainWindow(QWidget):
         header_layout.addWidget(self._request_title, 1)
 
         self._status = QLabel("")
-        self._status.setMinimumWidth(120)
+        self._status.setMinimumWidth(48)
         self._status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._status.setFont(title_font)
         header_layout.addWidget(self._status)
@@ -240,7 +360,7 @@ class MainWindow(QWidget):
         self._source.viewport().installEventFilter(self)
 
         self._copy = QPushButton()
-        self._copy.setIcon(theme.copy_icon())
+        self._copy.setIcon(theme.symbol_icon("copy", "#C9C9CF", 15))
         self._copy.setProperty("iconButton", True)
         self._copy.setToolTip("Копировать")
         self._copy.clicked.connect(self._on_copy)
@@ -249,6 +369,8 @@ class MainWindow(QWidget):
 
         self._response = editor()
         self._response_highlighter = JsonHighlighter(self._response.document())
+        self._response.viewport().setMouseTracking(True)
+        self._response.viewport().installEventFilter(self)
         panels.addWidget(editor_panel("ОТВЕТ", self._response))
 
         panels.setSizes([600, 600])
@@ -261,13 +383,180 @@ class MainWindow(QWidget):
         for node in build_tree():
             self._tree.addTopLevelItem(self._build_node(node))
         self._tree.expandAll()
+        if extra := self._tree.topLevelItem(self._tree.topLevelItemCount() - 1):
+            extra.setExpanded(False)
+
+    def _build_parameter_fields(self) -> None:
+        """Дополнительные поля, которые отображаются только для использующего их примера."""
+        self._parameter_rows: dict[str, QWidget] = {}
+        self._parameter_inputs: dict[str, QWidget] = {}
+
+        def add_row(*inputs: tuple[str, QWidget]) -> None:
+            line = QWidget()
+            line.setLayout(row(*(widget for _, widget in inputs)))
+            self._parameters_layout.addWidget(line)
+            line.hide()
+            for name, widget in inputs:
+                self._parameter_rows[name] = line
+                self._parameter_inputs[name] = widget
+
+        self._file_path = line_edit("Картинка (BMP/PNG)")
+        self._file_path.setReadOnly(True)
+        browse = QPushButton("Обзор…")
+        browse.clicked.connect(self._choose_file)
+        file_row = QWidget()
+        file_row.setLayout(row(self._file_path, browse))
+        add_row(("filePath", file_row))
+
+        add_row(("pool", line_edit("Имя пула (Pool)")))
+        add_row(("checkNumber", line_edit("Номер ФД (CheckNumber), напр. 1")))
+        add_row(("cashAmount", line_edit("Сумма (CashAmount), напр. 1000")))
+        self._guid = line_edit("Guid из проверки КМ (RequestKM)")
+        add_row(("guid", self._guid))
+
+        self._confirmation_type = combo_box(
+            [
+                (KmConfirmationType.Included, "Включён в документ (Included)"),
+                (KmConfirmationType.NotIncluded, "Не включён в документ (NotIncluded)"),
+            ]
+        )
+        add_row(("confirmationType", self._confirmation_type))
+        self._codes = QPlainTextEdit()
+        self._codes.setPlaceholderText("Коды маркировки (Codes) — несколько через запятую")
+        self._codes.setProperty("input", True)
+        self._codes.setFixedHeight(64)
+        add_row(("codes", self._codes))
+        add_row(("shiftNumber", line_edit("Смена (необяз.), напр. 1")))
+
+        self._is_processed = combo_box(
+            [
+                (None, "Обработка: не задано"),
+                (True, "Обработка: успешные (true)"),
+                (False, "Обработка: неуспешные (false)"),
+            ]
+        )
+        add_row(("isProcessed", self._is_processed))
+        add_row(("markingCode", line_edit("Код маркировки в Base64 (MarkingCode)")))
+        measurement_labels = (
+            "Штука",
+            "Грамм",
+            "Килограмм",
+            "Тонна",
+            "Сантиметр",
+            "Дециметр",
+            "Метр",
+            "Кв. сантиметр",
+            "Кв. дециметр",
+            "Кв. метр",
+            "Миллилитр",
+            "Литр",
+            "Куб. метр",
+            "Киловатт-час",
+            "Гигакалория",
+            "Сутки",
+            "Час",
+            "Минута",
+            "Секунда",
+            "Килобайт",
+            "Мегабайт",
+            "Гигабайт",
+            "Терабайт",
+            "Иная единица",
+        )
+        self._measure = combo_box(
+            [
+                (value, f"{label} ({value.name})")
+                for value, label in zip(MeasureOfQuantity, measurement_labels, strict=True)
+            ]
+        )
+        add_row(("markingQuantity", line_edit("Количество (Quantity)", "1")), ("measureOfQuantity", self._measure))
+        add_row(
+            ("fractionalQuantityNumerator", line_edit("Числитель дроби")),
+            ("fractionalQuantityDenominator", line_edit("Знаменатель дроби")),
+        )
+        self._planned_status = combo_box(
+            [
+                (MarkingPlannedStatus.Sold, "Реализован (Sold)"),
+                (MarkingPlannedStatus.InSale, "Мерный товар в реализации (InSale)"),
+                (MarkingPlannedStatus.Returned, "Возвращён (Returned)"),
+                (MarkingPlannedStatus.PartiallyReturned, "Часть товара возвращена (PartiallyReturned)"),
+                (MarkingPlannedStatus.Unchanged, "Статус не изменился (Unchanged)"),
+                (MarkingPlannedStatus.NotSpecified, "Не задан (NotSpecified)"),
+            ]
+        )
+        add_row(("plannedStatus", self._planned_status))
+        for name, title, default in (
+            ("notSendToServer", "Не отправлять в ОИСМ (NotSendToServer)", False),
+            ("waitForResult", "Ждать ответа ОИСМ (WaitForResult)", True),
+        ):
+            checkbox = QCheckBox(title)
+            checkbox.setChecked(default)
+            add_row((name, checkbox))
+
+    def _choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Выберите картинку", "", "Картинки (*.bmp *.png)")
+        if path:
+            self._file_path.setText(path)
+
+    def _show_about(self) -> None:
+        if self._help_page is None:
+            self._help_page = HelpPage(RESOURCES / "help.md")
+            self._help_page.back_requested.connect(self._show_examples)
+            self._content.addWidget(self._help_page)
+        self._hide_tip()
+        self._content.setCurrentWidget(self._help_page)
+
+    def _show_examples(self) -> None:
+        self._content.setCurrentWidget(self._examples_panel)
+
+    def _limit_period(self) -> None:
+        start, end = self._from.date(), self._to.date()
+        today = QDate.currentDate()
+        self._from.calendar.setMaximumDate(min(today, end) if end.isValid() else today)
+        self._to.calendar.setMinimumDate(start if start.isValid() else QDate(1, 1, 1))
+
+    def _device_connection_changed(self) -> None:
+        self._device_version += 1
+        current = self._device.currentText()
+        self._device.clear()
+        self._device.setEditText(current)
+        self._device.setToolTip(DEVICE_TIP)
+
+    def _load_devices(self) -> None:
+        self._device_version += 1
+        address = (self._address.text().strip(), self._token.text().strip())
+        worker = DeviceListWorker(address, self._device_version)
+        worker.signals.finished.connect(self._devices_loaded)
+        self._pool.start(worker)
+
+    def _devices_loaded(self, result: tuple[int, tuple[str, str], list[str], str]) -> None:
+        version, address, names, error = result
+        if version != self._device_version or address != (self._address.text().strip(), self._token.text().strip()):
+            return
+        if error:
+            self._device.setToolTip("Не удалось получить список ККТ: " + error)
+            return
+        if not names:
+            self._device.setToolTip("На сервере нет зарегистрированных ККТ.")
+        else:
+            self._device.setToolTip(DEVICE_TIP)
+        current = self._device.currentText()
+        show_popup = not self._device.count() and bool(names) and self._device.hasFocus()
+        self._device.clear()
+        self._device.addItems(names)
+        if current in names:
+            self._device.setCurrentIndex(names.index(current))
+        else:
+            self._device.setCurrentIndex(-1)
+            self._device.setEditText(current)
+        if show_popup:
+            self._device.show_loaded_devices()
 
     def _build_node(self, node: ExampleTreeNode) -> QTreeWidgetItem:
         if node.Item is not None:
             item = QTreeWidgetItem([node.Title])
             item.setData(0, ITEM_ROLE, node.Item)
-            item.setData(0, METHOD_ROLE, node.Item.HttpMethod)
-            item.setToolTip(0, f"{node.Item.HttpMethod} {node.Title}")
+            item.setToolTip(0, f"{node.Item.DisplayName}() — {node.Title}")
             return item
 
         folder = QTreeWidgetItem([node.Title])
@@ -279,74 +568,99 @@ class MainWindow(QWidget):
             folder.addChild(self._build_node(child))
         return folder
 
-    def _on_example_selected(self, current: Optional[QTreeWidgetItem], _previous: object = None) -> None:
+    def _on_example_selected(self, current: QTreeWidgetItem | None, _previous: object = None) -> None:
         if current is None:
             return
         example = current.data(0, ITEM_ROLE)
         if not isinstance(example, ExampleItem):
             return
-        self._show_example(example)
+        self._show_examples()
+        if example is not self._selected:
+            self._show_example(example)
 
     def _show_example(self, example: ExampleItem) -> None:
         self._selected = example
-        self._current_source = example_source.read(example)
-        self._request_title.setText(example.Title)
-        self._method_pill.setVisible(True)
-        self._method_pill.setText(example.HttpMethod)
-        self._method_pill.setStyleSheet(
-            f"background-color: {theme.METHOD_PILL_COLORS.get(example.HttpMethod, '#C4703A')};"
-            "color: #FFFFFF; font-weight: bold; font-size: 12px;"
-            "border-radius: 4px; padding: 3px 8px;"
+        fields = example.Fields
+        visible_rows = {self._parameter_rows[name] for name in fields if name in self._parameter_rows}
+        for line in set(self._parameter_rows.values()):
+            line.setVisible(line in visible_rows)
+        for name, widget in self._parameter_inputs.items():
+            widget.setVisible(name in fields)
+        self._cashier_row.setVisible(bool(fields & {"cashierName", "cashierVatin"}))
+        self._document_id.setVisible("documentId" in fields)
+        self._document_id.setPlaceholderText(
+            "Id документа (DocId / taskId)" if example.NeedDocumentId else "Id документа для повторной печати (необяз.)"
         )
+        self._guid.setPlaceholderText(
+            "Guid (создаётся при RequestKM)" if example.Instance.GuidOptional else "Guid из проверки КМ (RequestKM)"
+        )
+        self._date_row.setVisible(bool(fields & {"fromDate", "toDate"}))
+        self._parameters_layout.activate()
+        self._parameter_height = sum(line.sizeHint().height() for line in visible_rows) + 6 * max(
+            0, len(visible_rows) - 1
+        )
+        self._resize_parameter_area()
+        self._parameters.setVisible(bool(visible_rows))
+        self._current_source = example_source.read(example)
+        self._request_title.setText(example.DisplayName + "()")
         self._copy.setToolTip("Копировать")
         self._source.setPlainText(self._current_source)
-        self._response.setPlainText("")
-        self._set_status("", theme.STATUS_IDLE)
+        self._hide_tip()
+        self._show_result(*self._results.get(example, ("", "", theme.STATUS_IDLE)))
 
     # -------------------------------------------------------------- запуск
 
     def _on_run(self) -> None:
-        if self._selected is None:
+        if self._session is not None:
+            return
+        example = self._selected
+        if example is None:
             self._set_status("Выберите пример", theme.STATUS_IDLE)
             return
 
         self._read_connection()
-        error = self._connection.try_read(self._selected.NeedDocumentId)
+        error = self._connection.try_read(example.NeedDocumentId, example.Fields, example.Instance.GuidOptional)
         if error:
-            self._response.setPlainText(error)
-            self._set_status("Проверьте подключение", theme.STATUS_IDLE)
+            self._set_result(example, error, "Проверьте подключение", theme.STATUS_IDLE)
             return
 
+        self._session = DemoConnector()
+        ExampleRunner.apply_connection(example.Instance, self._connection, self._session)
         self._run.setEnabled(False)
         self._cancel.setEnabled(True)
-        self._set_status("Выполняется…", theme.STATUS_IDLE)
-
-        ExampleRunner.apply_connection(self._selected.Instance, self._connection)
-        worker = ExampleWorker(self._selected)
+        self._set_result(example, "", "Выполняется…", theme.STATUS_IDLE)
+        worker = ExampleWorker(example, self._session)
         worker.signals.finished.connect(self._on_finished)
-        worker.signals.failed.connect(self._on_failed)
         self._pool.start(worker)
 
-    def _on_finished(self, kkm: object) -> None:
-        if isinstance(kkm, SkkmConnector):
-            self._response.setPlainText(format_response(kkm))
-            if kkm.ErrorCode == -3:
-                self._set_status("Отменено", theme.STATUS_IDLE)
-            else:
-                self._set_status("OK" if kkm.Ok else "Error", theme.STATUS_OK if kkm.Ok else theme.STATUS_ERROR)
-        self._finish_call()
-
-    def _on_failed(self, message: str) -> None:
-        self._response.setPlainText(message)
-        self._set_status("Error", theme.STATUS_ERROR)
-        self._finish_call()
-
-    def _finish_call(self) -> None:
+    def _on_finished(self, result: tuple[ExampleItem, str, int, str]) -> None:
+        example, response, error_code, guid = result
+        if guid:
+            self._guid.setText(guid)
+        if error_code == -3:
+            self._set_result(example, response, "Отменено", theme.STATUS_IDLE)
+        elif error_code == 0:
+            self._set_result(example, response, "OK", theme.STATUS_OK)
+        else:
+            self._set_result(example, response, "Error", theme.STATUS_ERROR)
+        self._session = None
         self._run.setEnabled(True)
         self._cancel.setEnabled(False)
 
+    def _set_result(self, example: ExampleItem, response: str, status: str, color: str) -> None:
+        self._results[example] = (response, status, color)
+        if example is self._selected:
+            self._show_result(response, status, color)
+
+    def _show_result(self, response: str, status: str, color: str) -> None:
+        self._hide_tip()
+        self._response.setPlainText(response)
+        self._set_status(status, color)
+
     def _on_cancel(self) -> None:
-        ExampleRunner.Session.Cancel()
+        if self._session is not None:
+            self._cancel.setEnabled(False)
+            self._session.Cancel()
 
     def _on_copy(self) -> None:
         if not self._current_source:
@@ -355,16 +669,44 @@ class MainWindow(QWidget):
         clipboard.setText(self._current_source)
         self._copy.setToolTip("Скопировано")
 
+    def _resize_parameter_area(self) -> None:
+        self._parameters.setFixedHeight(min(getattr(self, "_parameter_height", 0), max(120, self.height() - 420)))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_parameters"):
+            self._resize_parameter_area()
+
     def _read_connection(self) -> None:
-        self._connection.Host = self._host.text()
-        self._connection.Port = int(self._port.text()) if self._port.text().strip().isdigit() else 0
+        self._connection.Address = self._address.text()
         self._connection.Token = self._token.text()
-        self._connection.Device = self._device.text()
+        self._connection.Device = self._device.currentText()
         self._connection.Cashier = self._cashier.text()
         self._connection.CashierVatin = self._cashier_vatin.text()
         self._connection.DocumentId = self._document_id.text()
         self._connection.FromText = self._from.text()
         self._connection.ToText = self._to.text()
+        self._connection.FilePath = self._file_path.text()
+        self._connection.Pool = parameter_text(self._parameter_inputs["pool"])
+        self._connection.CheckNumberText = parameter_text(self._parameter_inputs["checkNumber"])
+        self._connection.CashAmountText = parameter_text(self._parameter_inputs["cashAmount"])
+        self._connection.Guid = parameter_text(self._parameter_inputs["guid"])
+        self._connection.ConfirmationType = self._confirmation_type.currentData()
+        self._connection.Codes = self._codes.toPlainText()
+        self._connection.ShiftNumberText = parameter_text(self._parameter_inputs["shiftNumber"])
+        self._connection.IsProcessed = self._is_processed.currentData()
+        self._connection.MarkingCode = parameter_text(self._parameter_inputs["markingCode"])
+        self._connection.MarkingQuantityText = parameter_text(self._parameter_inputs["markingQuantity"])
+        self._connection.MeasureOfQuantity = self._measure.currentData()
+        self._connection.FractionalQuantityNumeratorText = parameter_text(
+            self._parameter_inputs["fractionalQuantityNumerator"]
+        )
+        self._connection.FractionalQuantityDenominatorText = parameter_text(
+            self._parameter_inputs["fractionalQuantityDenominator"]
+        )
+        self._connection.PlannedStatus = self._planned_status.currentData()
+        self._connection.NotSendToServer = cast(QCheckBox, self._parameter_inputs["notSendToServer"]).isChecked()
+        self._connection.WaitForResult = cast(QCheckBox, self._parameter_inputs["waitForResult"]).isChecked()
 
     def _set_status(self, text: str, color: str) -> None:
         self._status.setText(text)
@@ -373,30 +715,39 @@ class MainWindow(QWidget):
     # ----------------------------------------------------------- подсказки
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - имя из Qt
-        if watched is self._source.viewport() and isinstance(event, QMouseEvent):
-            if event.type() == QEvent.Type.MouseMove:
-                self._update_doc_tip(event)
+        for editor in (getattr(self, "_source", None), getattr(self, "_response", None)):
+            if editor is None or watched is not editor.viewport():
+                continue
+            if event.type() == QEvent.Type.MouseMove and isinstance(event, QMouseEvent):
+                self._update_doc_tip(editor, event)
             elif event.type() == QEvent.Type.Leave:
-                QToolTip.hideText()
+                self._hide_tip()
+            break
         return super().eventFilter(watched, event)
 
-    def _update_doc_tip(self, event: QMouseEvent) -> None:
-        cursor = self._source.cursorForPosition(event.position().toPoint())
-        tip = doc_lookup.summary_at(self._current_source, cursor.position())
+    def _hide_tip(self) -> None:
+        self._last_tip = None
+        QToolTip.hideText()
+
+    def _update_doc_tip(self, editor: QPlainTextEdit, event: QMouseEvent) -> None:
+        cursor = editor.cursorForPosition(event.position().toPoint())
+        text = self._current_source if editor is self._source else editor.toPlainText()
+        tip = doc_lookup.summary_at(text, cursor.position())
         if tip == self._last_tip:
             return
         self._last_tip = tip
         if tip is None:
             QToolTip.hideText()
             return
-        QToolTip.showText(event.globalPosition().toPoint(), tip, self._source)
+        QToolTip.showText(event.globalPosition().toPoint(), tip, editor)
 
-    def closeEvent(self, event: QEvent) -> None:  # noqa: N802 - имя из Qt
-        ExampleRunner.Session.Dispose()
-        super().closeEvent(event)  # type: ignore[arg-type]
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - имя из Qt
+        self._on_cancel()
+        super().closeEvent(event)
 
 
 # ---------------------------------------------------------------- виджеты
+
 
 def section_label(text: str) -> QLabel:
     label = QLabel(text)
@@ -408,7 +759,23 @@ def line_edit(placeholder: str, value: str = "") -> QLineEdit:
     field = QLineEdit()
     field.setPlaceholderText(placeholder)
     field.setText(value)
+    field.setFixedHeight(32)
+    field.setMinimumWidth(0)
     return field
+
+
+def combo_box(options: list[tuple[object, str]]) -> QComboBox:
+    field = QComboBox()
+    field.setFixedHeight(32)
+    field.setMinimumWidth(0)
+    field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    for value, label in options:
+        field.addItem(label, value)
+    return field
+
+
+def parameter_text(widget: QWidget) -> str:
+    return cast(QLineEdit, widget).text()
 
 
 def row(*widgets: QWidget) -> QHBoxLayout:
@@ -426,7 +793,7 @@ def editor() -> QPlainTextEdit:
     widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
     font = QFont("Cascadia Code")
     font.setStyleHint(QFont.StyleHint.Monospace)
-    font.setPointSize(10)
+    font.setPixelSize(13)
     widget.setFont(font)
     return widget
 
@@ -440,7 +807,7 @@ def editor_panel(title: str, body: QWidget, *actions: QWidget) -> QWidget:
 
     header = QFrame()
     header.setProperty("header", True)
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     header_layout = QHBoxLayout(header)
     header_layout.setContentsMargins(12, 0, 8, 0)
     header_layout.addWidget(section_label(title))

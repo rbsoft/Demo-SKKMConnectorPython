@@ -2,18 +2,18 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
+from demo.receipt import add_position
+from demo.response_text import response_field
 from rbsoftskkm import (
     Agent,
     AgentType,
     Cashier,
     CheckType,
-    FiscalLine,
     MeasureOfQuantity,
-    Payments,
     SignCalculationObject,
     SignMethodCalculation,
-    SkkmConnector,
     TaxSystem,
     Vendor,
 )
@@ -21,44 +21,54 @@ from rbsoftskkm import (
 
 class CheckSample22(Sample):
     GroupPath = "Работа с ККМ|Печать чеков|Примеры чеков"
-    Title = "Данные платёжного агента и поставщика в заголовке"
+    Title = "Платёжный агент"
+    SortOrder = 18
+    ConnectorMethod = "PrintCheck"
 
-    def PostCheckSample22(self) -> SkkmConnector:
+    def PostCheckSample22(self) -> DemoConnector:
         kkm = self.kkm
+        # Имя ККТ:
         kkm.DeviceName = self.deviceName
         kkm.Cashier = Cashier(Name=self.cashierName, Vatin=self.cashierVatin)
         kkm.NewRequest()
         kkm.PaymentType = CheckType.Sale
         kkm.TaxVariant = TaxSystem.ОСН
+
+        # 2 — платёжный агент; признак на весь чек
         kkm.AgentSign = AgentType.PaymentAgent
+        kkm.Vendor = Vendor()
+        kkm.Vendor.Name = "ООО Ромашка"
+        kkm.Vendor.Phones = ["+79001234567"]
+        kkm.Vendor.Vatin = "7701234560"
+        kkm.Agent = Agent()
+        kkm.Agent.PayingAgentOperation = "Приём платежей"
+        kkm.Agent.PayingAgentPhone = ["+79001234567"]
+        kkm.Agent.ReceivePaymentsOperatorPhone = ["+79001234567"]
 
-        kkm.Agent = Agent(
-            PayingAgentOperation="Приём платежей",
-            PayingAgentPhone=["+79001234567"],
-            ReceivePaymentsOperatorPhone=["+79001234567"],
+        add_position(
+            kkm,
+            "Вода 1л.",
+            Decimal("1"),
+            Decimal("62"),
+            Decimal("62"),
+            "none",
+            SignCalculationObject.Goods,
+            SignMethodCalculation.FullPayment,
+            MeasureOfQuantity.Piece,
         )
+        kkm.Payments.Cash = Decimal("62")
 
-        kkm.Vendor = Vendor(Name="ООО Ромашка", Phones=["+79001234567"], Vatin="7701234560")
-
-        kkm.Positions.append(
-            FiscalLine(
-                Name="Услуга",
-                Quantity=Decimal("1"),
-                Price=Decimal("90"),
-                Sum=Decimal("90.0"),
-                Tax="none",
-                TaxSum=Decimal("0"),
-                SignMethodCalculation=SignMethodCalculation.FullPayment,
-                SignCalculationObject=SignCalculationObject.Service,
-                MeasureOfQuantity=MeasureOfQuantity.Piece,
-                AgentSign=AgentType.PaymentAgent,
-            ),
-        )
-
-        kkm.Payments = Payments(Cash=Decimal("90.0"))
         kkm.PrintCheck()
-
-        if not kkm.Ok:
-            raise RuntimeError(kkm.ErrorDescription)
-
+        if kkm.Ok:
+            self._write(f"Идентификатор документа: {response_field(kkm, 'DocId')}")
+            self._write(f"Время операции: {response_field(kkm, 'ServerTime')}")
+            self._write(f"Адрес сайта уполномоченного органа(ФНС) в сети «Интернет»: {response_field(kkm, 'FnFnsUrl')}")
+            self._write(f"Серийный номер фискального накопителя: {response_field(kkm, 'FnSerialNumber')}")
+            self._write(f"Регистрационный номер ККТ: {response_field(kkm, 'RnNumber')}")
+            self._write(f"Номер смены: {response_field(kkm, 'ShiftNumber')}")
+            self._write(f"Номер чека: {response_field(kkm, 'CheckNumber')}")
+            self._write(f"Дата и время документа по часам ФН: {response_field(kkm, 'FiscalDatetime')}")
+            self._write(f"ФП чека: {response_field(kkm, 'FiscalSign')}")
+        else:
+            self._write(f"Код ошибки: {kkm.ErrorCode} {kkm.ErrorDescription}")
         return kkm

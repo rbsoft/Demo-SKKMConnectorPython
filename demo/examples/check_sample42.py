@@ -2,80 +2,68 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
+from demo.receipt import add_barcode, add_picture, add_position, add_separator, add_text, example_picture
+from demo.response_text import response_field
 from rbsoftskkm import (
-    BarcodeLine,
     Cashier,
     CheckType,
-    FiscalLine,
     LineStyle,
     MeasureOfQuantity,
-    Payments,
     PictureAlignment,
-    PictureLine,
-    SeparatorLine,
     SignCalculationObject,
     SignMethodCalculation,
-    SkkmConnector,
     TaxSystem,
-    TextLine,
 )
 
 
 class CheckSample42(Sample):
     GroupPath = "Работа с ККМ|Печать чеков|Примеры чеков"
-    Title = "Чек с нефискальными строками"
+    Title = "Нефискальные строки"
+    SortOrder = 28
+    ConnectorMethod = "PrintCheck"
 
-    def PostCheckSample42(self) -> SkkmConnector:
+    def PostCheckSample42(self) -> DemoConnector:
         kkm = self.kkm
+        # Имя ККТ:
         kkm.DeviceName = self.deviceName
         kkm.Cashier = Cashier(Name=self.cashierName, Vatin=self.cashierVatin)
         kkm.NewRequest()
         kkm.PaymentType = CheckType.Sale
         kkm.TaxVariant = TaxSystem.ОСН
-        kkm.Positions.append(TextLine(Text="Заголовок чека", Font="H1", Alignment="center"))
-        kkm.Positions.append(SeparatorLine(LineStyle=LineStyle.Solid))
 
-        kkm.Positions.append(
-            FiscalLine(
-                Name="Вода 1л.",
-                Quantity=Decimal("1"),
-                Price=Decimal("50"),
-                Sum=Decimal("50.0"),
-                Tax="20",
-                TaxSum=Decimal("8.33"),
-                SignMethodCalculation=SignMethodCalculation.FullPayment,
-                SignCalculationObject=SignCalculationObject.Goods,
-                MeasureOfQuantity=MeasureOfQuantity.Piece,
-            ),
+        add_position(
+            kkm,
+            "Вода 1л.",
+            Decimal("1"),
+            Decimal("33"),
+            Decimal("33"),
+            "0",
+            SignCalculationObject.Goods,
+            SignMethodCalculation.FullPayment,
+            MeasureOfQuantity.Piece,
         )
 
-        kkm.Positions.append(TextLine(Text="Спасибо за покупку", Font="Small", Alignment="center"))
+        # Текст, разделитель (4 — Double), QR, картинка — как в 1С
+        add_text(kkm, "Подпись к позиции Вода 1л.", "Big", "left")
+        add_separator(kkm, LineStyle.Double)
+        add_barcode(kkm, "QR", "https://roga-i-kopyta.ru", "center")
+        add_picture(kkm, example_picture("receipt-icon.png"), PictureAlignment.Center)
 
-        kkm.Positions.append(
-            BarcodeLine(Type="QR", Barcode="https://shop.ru/loyalty", Alignment="center"),
-        )
+        kkm.Payments.Cash = Decimal("33")
 
-        kkm.Positions.append(BarcodeLine(Type="EAN13", Barcode="4601234567890", Alignment="left"))
-
-        kkm.Positions.append(
-            PictureLine(
-                Value="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-                Alignment=PictureAlignment.Center,
-                Width=1,
-                Height=1,
-            ),
-        )
-
-        kkm.Positions.append(SeparatorLine(LineStyle=LineStyle.Bold))
-        kkm.Positions.append(SeparatorLine(LineStyle=LineStyle.Dashed))
-        kkm.Positions.append(SeparatorLine(LineStyle=LineStyle.Dotted))
-        kkm.Positions.append(SeparatorLine(LineStyle=LineStyle.Double))
-        kkm.Positions.append(TextLine(Text="https://nalog.gov.ru"))
-        kkm.Payments = Payments(Cash=Decimal("50.0"))
         kkm.PrintCheck()
-
-        if not kkm.Ok:
-            raise RuntimeError(kkm.ErrorDescription)
-
+        if kkm.Ok:
+            self._write(f"Идентификатор документа: {response_field(kkm, 'DocId')}")
+            self._write(f"Время операции: {response_field(kkm, 'ServerTime')}")
+            self._write(f"Адрес сайта уполномоченного органа(ФНС) в сети «Интернет»: {response_field(kkm, 'FnFnsUrl')}")
+            self._write(f"Серийный номер фискального накопителя: {response_field(kkm, 'FnSerialNumber')}")
+            self._write(f"Регистрационный номер ККТ: {response_field(kkm, 'RnNumber')}")
+            self._write(f"Номер смены: {response_field(kkm, 'ShiftNumber')}")
+            self._write(f"Номер чека: {response_field(kkm, 'CheckNumber')}")
+            self._write(f"Дата и время документа по часам ФН: {response_field(kkm, 'FiscalDatetime')}")
+            self._write(f"ФП чека: {response_field(kkm, 'FiscalSign')}")
+        else:
+            self._write(f"Код ошибки: {kkm.ErrorCode} {kkm.ErrorDescription}")
         return kkm

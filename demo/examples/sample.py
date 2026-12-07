@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import datetime
+from decimal import Decimal
 
-from rbsoftskkm import SkkmConnector
+from demo.connector import DemoConnector
+from rbsoftskkm import (
+    KmConfirmationType,
+    MarkingPlannedStatus,
+    MeasureOfQuantity,
+)
 
 
 class Sample:
@@ -25,9 +31,13 @@ class Sample:
 
     #: Примеру нужен Id документа из панели подключения.
     NeedDocumentId = False
+    DocumentIdOptional = False
+    NeedGuid = False
+    GuidOptional = False
+    ConnectorMethod = ""
 
     #: Сессия коннектора. Подставляется перед запуском примера.
-    kkm: SkkmConnector
+    kkm: DemoConnector
 
     def __init__(self) -> None:
         #: Имя ККМ, {{SKKMDEVICE}}.
@@ -43,7 +53,58 @@ class Sample:
         self.documentId = ""
 
         #: Начало периода (from) из панели подключения.
-        self.fromDate: datetime = datetime.combine(date.today(), time.min) - timedelta(days=7)
+        self.fromDate: datetime | None = None
 
         #: Конец периода (to) из панели подключения.
-        self.toDate: datetime = datetime.combine(date.today(), time.min)
+        self.toDate: datetime | None = None
+
+        #: Путь к файлу картинки (BMP/PNG) из панели подключения.
+        self.filePath = ""
+
+        #: Имя пула ККТ.
+        self.pool = ""
+
+        #: Номер фискального документа.
+        self.checkNumber = 0
+
+        #: Сумма внесения или выемки.
+        self.cashAmount = Decimal("0")
+
+        #: Guid проверки кода маркировки.
+        self.guid = ""
+
+        #: Признак подтверждения кода маркировки.
+        self.confirmationType = KmConfirmationType.Included
+
+        #: Коды маркировки через запятую.
+        self.codes = ""
+
+        #: Номер смены; ноль означает, что параметр не задан.
+        self.shiftNumber = 0
+
+        #: Фильтр обработки; None означает, что параметр не задан.
+        self.isProcessed: bool | None = None
+
+        #: Код маркировки в Base64.
+        self.markingCode = ""
+
+        #: Количество товара с кодом маркировки.
+        self.markingQuantity = Decimal("1")
+
+        #: Мера количества предмета расчёта.
+        self.measureOfQuantity = MeasureOfQuantity.Piece
+
+        #: Числитель и знаменатель дробного количества.
+        self.fractionalQuantityNumerator = 0
+        self.fractionalQuantityDenominator = 0
+
+        #: Планируемый статус товара при проверке маркировки.
+        self.plannedStatus = MarkingPlannedStatus.Sold
+
+        #: Управление отправкой результата проверки в ОИСМ.
+        self.notSendToServer = False
+        self.waitForResult = True
+        self.output: list[str] = []
+
+    def _write(self, text: str) -> None:
+        self.output.append(text)

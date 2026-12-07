@@ -1,19 +1,29 @@
 from __future__ import annotations
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
-from rbsoftskkm import SkkmConnector
+from demo.response_text import report_rows
 
 
 class VerifyMarkingLmcz(Sample):
     GroupPath = "Работа с ККМ|Работа с маркировкой"
-    Title = "Проверка КМ через ЛМ ЧЗ"
-    SortOrder = 7
+    Title = "Проверка КМ ЛМ ЧЗ"
+    SortOrder = 8
+    ConnectorMethod = "VerifyMarkingLmcz"
 
-    def PostVerifyMarkingLmcz(self) -> SkkmConnector:
+    def PostVerifyMarkingLmcz(self) -> DemoConnector:
         kkm = self.kkm
+        # Имя ККТ:
         kkm.DeviceName = self.deviceName
-        kkm.MarkingCodes.clear()
-        kkm.MarkingCodes.append("MDEwNDY3MDU0MDE3NjA5OTIxNSdXOVVtHTkzZEdWeg==")
-        kkm.VerifyMarkingLmcz()
 
+        # Список КМ (Cis/DataMatrix), несколько КМ перечисляем через запятую:
+        kkm.MarkingCodes = [code.strip() for code in self.codes.split(",") if code.strip()]
+        kkm.VerifyMarkingLmcz()
+        if kkm.Ok:
+            for report in report_rows(kkm, "VerifyMarkingLmcz"):
+                self._write(
+                    f"{report.Key}: {report.Value}" + (f" — {report.Description}" if report.Description else "")
+                )
+        else:
+            self._write(f"Код ошибки: {kkm.ErrorCode} {kkm.ErrorDescription}")
         return kkm

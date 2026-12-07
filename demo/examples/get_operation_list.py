@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
-from rbsoftskkm import SkkmConnector
 
 
 class GetOperationList(Sample):
@@ -9,10 +9,10 @@ class GetOperationList(Sample):
     Title = "Список операций"
     SortOrder = 6
 
-    def GetGetOperationList(self) -> SkkmConnector:
+    def GetGetOperationList(self) -> DemoConnector:
         kkm = self.kkm
-        kkm.ShiftsFrom = self.fromDate
-        kkm.ShiftsTo = self.toDate
+        kkm.ReportFrom = self.fromDate
+        kkm.ReportTo = self.toDate
         kkm.GetOperationList()
 
         return kkm

@@ -1,280 +1,51 @@
-# Демо приложение коннектора для Сервера ККМ (Python)
+﻿# Демо-приложение SkkmConnector на Python
 
-Настольное приложение (PySide6), которое показывает возможности библиотеки
-[`rbsoftskkm`](https://github.com/mnrwa/SKKMConnectorPython) вживую:
-для каждого метода коннектора есть готовый пример - его **исходный код** видно на
-экране, а **ответ сервера** приходит после нажатия «Выполнить».
+Настольный порт [Demo-SKKMConnector](https://github.com/rbsoft/Demo-SKKMConnector/tree/031978ab753f34f1e7ea8c853f64d6e4d0f0f536) на Python и PySide6. В коллекции есть все 96 сценариев исходного демо. Выберите метод слева, проверьте Python-код в панели «Запрос» и нажмите «Выполнить», чтобы увидеть результат в панели «Ответ».
 
-По сути это интерактивный справочник: слева - дерево примеров по группам API,
-справа - что именно отправляем в коннектор и что получаем от Сервера ККМ.
-
-![Демо приложение SkkmConnector](images/demo-app.png)
-
----
-
-## Содержание
-
-- [Возможности](#возможности)
-- [Требования](#требования)
-- [Запуск](#запуск)
-- [Настройка подключения](#настройка-подключения)
-- [Как устроены примеры](#как-устроены-примеры)
-- [Добавить свой пример](#добавить-свой-пример)
-- [Проверки](#проверки)
-- [Стек](#стек)
-- [Лицензия](#лицензия)
-
----
-
-## Возможности
-
-- **Все группы REST API** — примеры разложены по дереву, повторяющему структуру
-  Сервера ККМ: авторизация, администрирование (ККТ, служба), кассовые смены, отчёты,
-  печать чеков, коррекции (ФФД 1.2 и 1.0.5), возвраты, наличные, нефискальные чеки
-  (слипы, картинки, рекламные), маркировка, фискализация, очередь, шаблоны, операции.
-- **Код запроса** — в панели «Запрос» показан реальный Python-код примера: как
-  заполняются свойства `SkkmConnector` и какой метод вызывается (с подсветкой синтаксиса).
-- **Подсказки по коду** — при наведении на имя метода, типа или поля всплывает его описание.
-- **Ответ сервера** — в панели «Ответ» выводится результат вызова (JSON/поля).
-- **Живой сервер** — примеры реально обращаются к Серверу ККМ по указанному адресу.
-- **Отмена запроса** — кнопка «Отменить» активна, пока запрос выполняется; вызов
-  завершается кодом `-3`, интерфейс не подвисает: запрос идёт в рабочем потоке.
-
----
-
-## Требования
-
-- **Python 3.10** и новее.
-- **Запущенный Сервер ККМ** — адрес и порт службы печати (по умолчанию
-  `localhost:4398`); для примеров подойдёт эмулятор ККТ.
-- **Библиотека `rbsoftskkm`** и **PySide6** — устанавливаются одной командой
-  (см. [Запуск](#запуск)).
-
----
+![Демо-приложение SkkmConnector](images/demo-app.png)
 
 ## Запуск
 
-Приложение берёт коннектор из
-[репозитория на GitHub](https://github.com/mnrwa/SKKMConnectorPython) — строка в
-`requirements.txt`:
+Требуются Python 3.10 или новее, Git для установки зависимости и запущенный Сервер ККМ 4. Для примеров печати можно использовать кассу с драйвером «Эмулятор ККМ».
 
-```text
-rbsoftskkm @ git+https://github.com/mnrwa/SKKMConnectorPython.git
-```
-
-1. Создайте окружение и поставьте зависимости:
+В PowerShell из каталога проекта:
 
 ```powershell
-cd DemoSKKMConnectorPython
 python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m demo.program
 ```
 
-   На Linux и macOS окружение активируется командой `source .venv/bin/activate`.
+На Linux и macOS путь к Python в окружении — `.venv/bin/python`. Прямой запуск через `python demo/program.py` также поддерживается. `requirements.txt` фиксирует версию Python SDK `rbsoftskkm` для воспроизводимой установки.
 
-   Если нужна локальная копия коннектора (правки библиотеки видны сразу), поставьте
-   её поверх:
-
-```powershell
-python -m pip install -e C:\Users\user\Documents\Connector\SKKMConnectorPython
-```
-
-   Подробности — в [README коннектора](https://github.com/mnrwa/SKKMConnectorPython/blob/main/README.md).
-
-2. Запустите приложение:
-
-```powershell
-python demo/program.py
-```
-
-   Либо как модуль: `python -m demo.program`, либо откройте папку демо в PyCharm или
-   VS Code и запустите `demo/program.py`.
-
-3. Запустите Сервер ККМ, чтобы можно было к чему обращаться.
-
----
-
-## Настройка подключения
-
-В левой панели задаётся подключение — те же свойства, что у `SkkmConnector`.
-Значения по умолчанию (подсказки в полях):
+## Подключение и параметры
 
 ![Панель подключения](images/connection-panel.png)
 
-| Поле          | Пример           | Свойство коннектора                     |
-| ------------- | ---------------- | --------------------------------------- |
-| Хост          | `localhost`      | `Host`                                  |
-| Порт          | `4398`           | `Port`                                  |
-| Токен         | `api_key`        | `Token`                                 |
-| Устройство    | `Emu`            | `DeviceName`                            |
-| Кассир        | `Иванов А.И.`    | `Cashier.Name`                          |
-| ИНН кассира   | `500100732259`   | `Cashier.Vatin`                         |
-| Id документа  | -                | `DocumentId`                            |
-| Период с / по | последние 7 дней | `ShiftsFrom` / `ShiftsTo` (для списков) |
+- Введите адрес службы печати, например `localhost` или `localhost:4398`. Порт по умолчанию — `4398`. Можно указать `https://` для подключения по HTTPS.
+- Укажите токен `api_key`, если сервер требует авторизацию. `Ping()` работает без токена.
+- Откройте выпадающий список «Имя ККТ», чтобы загрузить список устройств, или введите имя кассы вручную.
+- Дополнительные поля появляются при выборе метода. Для запросов списков можно ввести даты вручную или выбрать их в календаре. Пустые даты, номер смены и фильтр обработки отсутствуют в HTTP-запросе.
+- После успешного `RequestKM()` поле `Guid` заполняется автоматически. Оно используется в `ConfirmKM()`.
+- Кнопка «О программе» открывает справку внутри главного окна. Чтобы вернуться, нажмите «Назад к примерам» или выберите метод в дереве.
 
-Токен нужен, только если на сервере выключен анонимный доступ. `Ping` работает
-и без него.
+Запросы выполняются в рабочем потоке. «Отменить» прерывает ожидание ответа, а результат каждого вызова сохраняется у соответствующего примера до закрытия приложения.
 
----
+## Примеры
 
-## Как устроены примеры
+Примеры лежат в [demo/examples](demo/examples). Приложение находит классы, наследующие `Sample`, и добавляет их в дерево. `GroupPath` задаёт путь групп через `|`, `Title` — подпись, `SortOrder` — порядок, `ConnectorMethod` — имя метода для отображения. Значения формы доступны в полях примера, например `self.deviceName`, `self.cashierName` и `self.documentId`. Чтобы вывести результат в панели «Ответ», вызовите `self._write(...)`. Дополнительные сценарии из существующего Python-демо доступны в разделе «Другие примеры Python».
 
-Все примеры лежат в пакете `demo/examples/` — по модулю на пример; место в дереве
-задаётся не каталогом, а константой `GroupPath`.
-
-При старте `example_host` сканирует пакет (`pkgutil.walk_packages` и `importlib`):
-находит все классы-наследники `Sample` и сам собирает дерево — новый модуль
-подхватывается без регистрации где-либо ещё.
-
-В панели «Запрос» пример показывается как обычный клиентский код:
-
-```python
-from rbsoftskkm import SkkmConnector
-
-kkm = SkkmConnector()
-kkm.DeviceName = deviceName
-# …
-kkm.PrintCheck()
-```
-
-Каждый пример — класс-наследник `Sample` с константами пути/названия и одним
-публичным методом, возвращающим `SkkmConnector` (префикс имени задаёт HTTP-метку
-в дереве: `Get…` — GET, `Put…` — PUT, `Delete…` — DELETE, иначе POST):
-
-```python
-from decimal import Decimal
-
-from demo.examples.sample import Sample
-from rbsoftskkm import (
-    Cashier,
-    CheckType,
-    FiscalLine,
-    MeasureOfQuantity,
-    Payments,
-    SignCalculationObject,
-    SignMethodCalculation,
-    SkkmConnector,
-    TaxSystem,
-)
-
-
-class CheckSample01(Sample):
-    GroupPath = "Работа с ККМ|Печать чеков|Примеры чеков"
-    Title = "Продажа (базовый чек)"
-
-    def PostCheckSample01(self) -> SkkmConnector:
-        kkm = self.kkm
-        kkm.DeviceName = self.deviceName
-        kkm.Cashier = Cashier(Name=self.cashierName, Vatin=self.cashierVatin)
-        kkm.NewRequest()
-        kkm.PaymentType = CheckType.Sale
-        kkm.TaxVariant = TaxSystem.ЕНВД
-
-        kkm.Positions.append(
-            FiscalLine(
-                Name="Бутылка с водой 1л.",
-                Quantity=Decimal("1"),
-                Price=Decimal("30"),
-                Sum=Decimal("30"),
-                Tax="20",
-                SignMethodCalculation=SignMethodCalculation.FullPayment,
-                SignCalculationObject=SignCalculationObject.Goods,
-                MeasureOfQuantity=MeasureOfQuantity.Piece,
-            )
-        )
-
-        kkm.Payments = Payments(Cash=Decimal("30"))
-
-        kkm.PrintCheck()
-
-        if not kkm.Ok:
-            raise RuntimeError(kkm.ErrorDescription)
-
-        return kkm
-```
-
-- **`GroupPath`** — путь в дереве слева (разделитель `|`).
-- **`Title`** — название примера в дереве.
-- **Метод** — заполняет свойства `SkkmConnector` (`kkm`) и вызывает метод коннектора;
-  хост, порт, токен, касса и кассир подставляются из панели настроек через поля
-  базового `Sample` (`deviceName`, `cashierName`, `cashierVatin`, `documentId`,
-  `fromDate` / `toDate`).
-
-Текст файла примера отображается в панели «Запрос»; результат вызова — в панели
-«Ответ».
-
----
-
-## Добавить свой пример
-
-**В существующую группу** — создайте модуль в `demo/examples/`
-(например, `demo/examples/my_x_report.py`) и добавьте класс:
-
-```python
-from demo.examples.sample import Sample
-from rbsoftskkm import Cashier, SkkmConnector
-
-
-class MyXReport(Sample):
-    # Путь в дереве слева (разделитель |)
-    GroupPath = "Работа с ККМ|Кассовые смены"
-    # Название листа в дереве
-    Title = "Мой X-отчёт"
-    # Необязательно: порядок среди соседей (меньше — выше)
-    SortOrder = 10
-
-    # Префикс метода: Get… / Put… / Delete… / иначе POST
-    def PostMyXReport(self) -> SkkmConnector:
-        kkm = self.kkm
-        kkm.DeviceName = self.deviceName
-        kkm.Cashier = Cashier(Name=self.cashierName, Vatin=self.cashierVatin)
-
-        kkm.ReportX()
-
-        if not kkm.Ok:
-            raise RuntimeError(kkm.ErrorDescription)
-
-        return kkm
-```
-
-**Новая группа** — укажите новый путь в `GroupPath`; отдельный каталог заводить не нужно.
-Порядок корневых узлов и известных групп можно подправить в `demo/ui/example_host.py`
-(`ROOT_ORDER`, `KNOWN_ORDER`).
-
-После сохранения файла:
-
-1. Перезапустите приложение.
-2. Пример появится в дереве сам — отдельная регистрация не нужна.
-3. В панели «Запрос» будет виден исходный код этого файла, в «Ответ» — результат вызова.
-
-Полное описание методов, полей и типов — в [API.md](API.md) и
-[README коннектора](https://github.com/mnrwa/SKKMConnectorPython/blob/main/README.md).
-
----
+Модуль [demo/connector.py](demo/connector.py) дополняет SDK операциями и фильтрами, которые нужны текущему демо. [API.md](API.md) содержит справку по SDK.
 
 ## Проверки
 
-Линтер и проверка типов:
-
 ```powershell
 python -m pip install -r requirements-dev.txt
-ruff check demo
-mypy
+python -m ruff check demo tests
+python -m mypy
+python -m unittest discover -s tests
 ```
-
----
-
-## Стек
-
-- **PySide6** — интерфейс: окно, дерево коллекции, подсветка кода и ответа (`QSyntaxHighlighter`),
-  тёмная тема на QSS и палитре.
-- **rbsoftskkm 1.27.0** — сам коннектор, ставится из репозитория на GitHub.
-- **Python 3.10+**.
 
 ## Лицензия
 
-Распространяется свободно по лицензии **MIT** — см. [LICENSE.md](LICENSE.md).
-
-**Разработчик:** Баханов Владимир / RBSoft · [rbsoft.ru](https://rbsoft.ru) ·
-[online@rbsoft.ru](mailto:online@rbsoft.ru)
+[MIT](LICENSE.md). Разработчик — Баханов Владимир / RBSoft. [rbsoft.ru](https://rbsoft.ru)

@@ -7,6 +7,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from demo.report_descriptions import REPORT_DESCRIPTIONS
+
 DOCS_DIR = Path(__file__).resolve().parent.parent / "resources" / "docs"
 
 WORD_CHARS = "_"
@@ -92,4 +94,4 @@ def summary_at(code: str, index: int) -> Optional[str]:
         return field_docs[word]
     if word in field_docs and not is_call:
         return field_docs[word]
-    return None
+    return REPORT_DESCRIPTIONS.get(word.casefold()) if not is_call else None

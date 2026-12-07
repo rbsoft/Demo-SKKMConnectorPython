@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
-from rbsoftskkm import SkkmConnector
 
 
 class ShiftList(Sample):
@@ -9,11 +9,11 @@ class ShiftList(Sample):
     Title = "Список закрытий смен"
     SortOrder = 7
 
-    def GetShiftList(self) -> SkkmConnector:
+    def GetShiftList(self) -> DemoConnector:
         kkm = self.kkm
         kkm.DeviceName = self.deviceName
-        kkm.ShiftsFrom = self.fromDate
-        kkm.ShiftsTo = self.toDate
+        kkm.ReportFrom = self.fromDate
+        kkm.ReportTo = self.toDate
         kkm.GetShiftList()
 
         if not kkm.Ok:

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
 import pkgutil
+import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Optional
 
 import demo.examples as examples_package
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
-from rbsoftskkm import SkkmConnector
+from rbsoftskkm import KmConfirmationType, MarkingPlannedStatus, MeasureOfQuantity, SkkmConnector
 
 if TYPE_CHECKING:
     from demo.connection_settings import ConnectionSettings
@@ -20,6 +23,7 @@ ROOT_ORDER = [
     "Служебные",
     "Администрирование",
     "Работа с ККМ",
+    "Другие примеры Python",
 ]
 
 KNOWN_ORDER = {
@@ -46,8 +50,33 @@ KNOWN_ORDER = {
 OTHER_GROUP = "Прочее"
 LAST = 1_000_000
 
+PANEL_FIELDS = {
+    "cashierName",
+    "cashierVatin",
+    "documentId",
+    "fromDate",
+    "toDate",
+    "filePath",
+    "pool",
+    "checkNumber",
+    "cashAmount",
+    "guid",
+    "confirmationType",
+    "codes",
+    "shiftNumber",
+    "isProcessed",
+    "markingCode",
+    "markingQuantity",
+    "measureOfQuantity",
+    "fractionalQuantityNumerator",
+    "fractionalQuantityDenominator",
+    "plannedStatus",
+    "notSendToServer",
+    "waitForResult",
+}
 
-@dataclass
+
+@dataclass(eq=False)
 class ExampleItem:
     """Один запрос коллекции: где показать, что вызвать."""
 
@@ -57,17 +86,11 @@ class ExampleItem:
     SortOrder: int
     Instance: Sample
     MethodName: str
+    Fields: set[str]
 
     @property
-    def HttpMethod(self) -> str:
-        """Метод HTTP по префиксу имени: Get…, Put…, Delete…, остальное POST."""
-        if self.MethodName.startswith("Get"):
-            return "GET"
-        if self.MethodName.startswith("Delete"):
-            return "DELETE"
-        if self.MethodName.startswith("Put"):
-            return "PUT"
-        return "POST"
+    def DisplayName(self) -> str:
+        return self.Instance.ConnectorMethod or self.MethodName
 
     @property
     def Method(self) -> Callable[[], SkkmConnector]:
@@ -96,27 +119,46 @@ def discover() -> list[ExampleItem]:
 
 
 def from_class(target: type[Sample]) -> ExampleItem:
-    method_name = next(
-        name
-        for name, value in vars(target).items()
-        if callable(value) and not name.startswith("_")
-    )
+    method_name = next(name for name, value in vars(target).items() if callable(value) and not name.startswith("_"))
     group_path = [part.strip() for part in str(target.GroupPath).split("|") if part.strip()]
+    method = getattr(target, method_name)
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
+        fields = {
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+            and node.attr in PANEL_FIELDS
+        }
+    except (OSError, TypeError, SyntaxError):
+        fields = set()
+    if target.NeedGuid:
+        fields.add("guid")
+    if target.NeedDocumentId:
+        fields.add("documentId")
     return ExampleItem(
         GroupPath=group_path or [OTHER_GROUP],
         Title=target.Title or target.__name__,
-        NeedDocumentId=bool(target.NeedDocumentId),
+        NeedDocumentId="documentId" in fields
+        and not target.DocumentIdOptional
+        and (bool(target.ConnectorMethod) or target.NeedDocumentId),
         SortOrder=int(target.SortOrder),
         Instance=target(),
         MethodName=method_name,
+        Fields=fields,
     )
 
 
 def build_tree() -> list[ExampleTreeNode]:
     roots: dict[str, ExampleTreeNode] = {}
     for item in discover():
-        node = get_or_create_root(roots, item.GroupPath[0])
-        for title in item.GroupPath[1:]:
+        path = item.GroupPath
+        if not item.Instance.ConnectorMethod:
+            path = ["Другие примеры Python", *path]
+        node = get_or_create_root(roots, path[0])
+        for title in path[1:]:
             node = get_or_create_child(node, title)
         node.Children.append(ExampleTreeNode(Title=item.Title, Item=item))
 
@@ -160,25 +202,40 @@ def root_index(title: str) -> int:
 
 
 class ExampleRunner:
-    """Общая сессия коннектора для всех примеров."""
-
-    Session = SkkmConnector()
+    """Подставляет значения формы перед выполнением примера."""
 
     @staticmethod
-    def apply_connection(sample: Sample, connection: "ConnectionSettings") -> None:
-        session = ExampleRunner.Session
-        session.Host = connection.Host.strip()
-        session.Port = connection.Port
+    def apply_connection(sample: Sample, connection: "ConnectionSettings", session: DemoConnector) -> None:
+        session.Host, session.Port, session.UseHttps = connection.server_address()
         session.Token = connection.Token.strip()
+        session.ProcessedFilter = connection.IsProcessed
         sample.kkm = session
+        sample.output.clear()
         sample.deviceName = connection.Device.strip()
         sample.cashierName = connection.Cashier.strip()
         sample.cashierVatin = connection.CashierVatin.strip()
         sample.documentId = connection.DocumentId.strip()
         sample.fromDate = connection.From
         sample.toDate = connection.To
-        session.ShiftsFrom = connection.From
-        session.ShiftsTo = connection.To
+        sample.filePath = connection.FilePath
+        sample.pool = connection.Pool.strip()
+        sample.checkNumber = connection.CheckNumber
+        sample.cashAmount = connection.CashAmount
+        sample.guid = connection.Guid.strip()
+        sample.confirmationType = KmConfirmationType(connection.ConfirmationType)
+        sample.codes = connection.Codes
+        sample.shiftNumber = connection.ShiftNumber
+        sample.isProcessed = connection.IsProcessed
+        sample.markingCode = connection.MarkingCode.strip()
+        sample.markingQuantity = connection.MarkingQuantity
+        sample.measureOfQuantity = MeasureOfQuantity(connection.MeasureOfQuantity)
+        sample.fractionalQuantityNumerator = connection.FractionalQuantityNumerator
+        sample.fractionalQuantityDenominator = connection.FractionalQuantityDenominator
+        sample.plannedStatus = MarkingPlannedStatus(connection.PlannedStatus)
+        sample.notSendToServer = connection.NotSendToServer
+        sample.waitForResult = connection.WaitForResult
+        session.ReportFrom = connection.From
+        session.ReportTo = connection.To
 
     @staticmethod
     def invoke(example: ExampleItem) -> SkkmConnector:

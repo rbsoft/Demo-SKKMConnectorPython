@@ -1,2 +1,2 @@
 PySide6>=6.6
-rbsoftskkm @ git+https://github.com/mnrwa/SKKMConnectorPython.git
+rbsoftskkm @ git+https://github.com/rbsoft/SKKMConnectorPython.git@493332c647cc0491e23f62974f880af34be2b3a4

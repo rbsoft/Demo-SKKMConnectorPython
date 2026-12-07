@@ -2,62 +2,54 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from demo.connector import DemoConnector
 from demo.examples.sample import Sample
-from rbsoftskkm import (
-    Cashier,
-    CheckType,
-    Customer,
-    FiscalLine,
-    MeasureOfQuantity,
-    Payments,
-    SignCalculationObject,
-    SignMethodCalculation,
-    SkkmConnector,
-    TaxSystem,
-)
+from demo.receipt import add_position
+from demo.response_text import response_field
+from rbsoftskkm import Cashier, CheckType, MeasureOfQuantity, SignCalculationObject, SignMethodCalculation, TaxSystem
 
 
 class CheckSample01(Sample):
     GroupPath = "Работа с ККМ|Печать чеков|Примеры чеков"
-    Title = "Продажа (базовый чек)"
+    Title = "Приход"
+    SortOrder = 1
+    ConnectorMethod = "PrintCheck"
 
-    def PostCheckSample01(self) -> SkkmConnector:
+    def PostCheckSample01(self) -> DemoConnector:
         kkm = self.kkm
+        # Имя ККТ:
         kkm.DeviceName = self.deviceName
         kkm.Cashier = Cashier(Name=self.cashierName, Vatin=self.cashierVatin)
+        # NewCheck(1, 0) — приход, ОСН
         kkm.NewRequest()
         kkm.PaymentType = CheckType.Sale
-        kkm.TaxVariant = TaxSystem.ЕНВД
-        kkm.Customer = Customer(Info="ООО 'Рога и Копыта'", Vatin="500100732259", Email="kuznicov@mail.ru")
+        kkm.TaxVariant = TaxSystem.ОСН
 
-        kkm.Positions.append(
-            FiscalLine(
-                Name="Бутылка с водой 1л.",
-                Quantity=Decimal("1"),
-                Price=Decimal("30"),
-                Sum=Decimal("30"),
-                DiscountSum=Decimal("0"),
-                Department=1,
-                Tax="20",
-                TaxSum=Decimal("5"),
-                SignMethodCalculation=SignMethodCalculation.FullPayment,
-                SignCalculationObject=SignCalculationObject.Goods,
-                MeasurementUnit="11",
-                MeasureOfQuantity=MeasureOfQuantity.Piece,
-            ),
+        add_position(
+            kkm,
+            "Вода 1л.",
+            Decimal("1"),
+            Decimal("50"),
+            Decimal("50"),
+            "none",
+            SignCalculationObject.Goods,
+            SignMethodCalculation.FullPayment,
+            MeasureOfQuantity.Piece,
         )
 
-        kkm.Payments = Payments(
-            Cash=Decimal("30"),
-            ElectronicPayment=Decimal("0"),
-            AdvancePayment=Decimal("0"),
-            Credit=Decimal("0"),
-            CashProvision=Decimal("0"),
-        )
+        kkm.Payments.Cash = Decimal("50")
 
         kkm.PrintCheck()
-
-        if not kkm.Ok:
-            raise RuntimeError(kkm.ErrorDescription)
-
+        if kkm.Ok:
+            self._write(f"Идентификатор документа: {response_field(kkm, 'DocId')}")
+            self._write(f"Время операции: {response_field(kkm, 'ServerTime')}")
+            self._write(f"Адрес сайта уполномоченного органа(ФНС) в сети «Интернет»: {response_field(kkm, 'FnFnsUrl')}")
+            self._write(f"Серийный номер фискального накопителя: {response_field(kkm, 'FnSerialNumber')}")
+            self._write(f"Регистрационный номер ККТ: {response_field(kkm, 'RnNumber')}")
+            self._write(f"Номер смены: {response_field(kkm, 'ShiftNumber')}")
+            self._write(f"Номер чека: {response_field(kkm, 'CheckNumber')}")
+            self._write(f"Дата и время документа по часам ФН: {response_field(kkm, 'FiscalDatetime')}")
+            self._write(f"ФП чека: {response_field(kkm, 'FiscalSign')}")
+        else:
+            self._write(f"Код ошибки: {kkm.ErrorCode} {kkm.ErrorDescription}")
         return kkm
