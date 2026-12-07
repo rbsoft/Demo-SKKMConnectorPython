@@ -383,8 +383,6 @@ class MainWindow(QWidget):
         for node in build_tree():
             self._tree.addTopLevelItem(self._build_node(node))
         self._tree.expandAll()
-        if extra := self._tree.topLevelItem(self._tree.topLevelItemCount() - 1):
-            extra.setExpanded(False)
 
     def _build_parameter_fields(self) -> None:
         """Дополнительные поля, которые отображаются только для использующего их примера."""

@@ -85,7 +85,7 @@ python -m venv .venv
 
 ## Примеры
 
-Примеры лежат в [demo/examples](demo/examples). Приложение находит классы, наследующие `Sample`, и добавляет их в дерево. `GroupPath` задаёт путь групп через `|`, `Title` — подпись, `SortOrder` — порядок, `ConnectorMethod` — имя метода для отображения. Значения формы доступны в полях примера, например `self.deviceName`, `self.cashierName` и `self.documentId`. Чтобы вывести результат в панели «Ответ», вызовите `self._write(...)`. Дополнительные сценарии из существующего Python-демо доступны в разделе «Другие примеры Python».
+Примеры лежат в [demo/examples](demo/examples). В дерево попадают классы-наследники `Sample` с указанным `ConnectorMethod`. `GroupPath` задаёт путь групп через `|`, `Title` — подпись, `SortOrder` — порядок, `ConnectorMethod` — имя метода для отображения. Значения формы доступны в полях примера, например `self.deviceName`, `self.cashierName` и `self.documentId`. Чтобы вывести результат в панели «Ответ», вызовите `self._write(...)`.
 
 Модуль [demo/connector.py](demo/connector.py) дополняет SDK операциями и фильтрами, которые нужны текущему демо. [API.md](API.md) содержит справку по SDK.
 

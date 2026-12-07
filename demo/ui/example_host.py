@@ -23,7 +23,6 @@ ROOT_ORDER = [
     "Служебные",
     "Администрирование",
     "Работа с ККМ",
-    "Другие примеры Python",
 ]
 
 KNOWN_ORDER = {
@@ -154,9 +153,9 @@ def from_class(target: type[Sample]) -> ExampleItem:
 def build_tree() -> list[ExampleTreeNode]:
     roots: dict[str, ExampleTreeNode] = {}
     for item in discover():
-        path = item.GroupPath
         if not item.Instance.ConnectorMethod:
-            path = ["Другие примеры Python", *path]
+            continue
+        path = item.GroupPath
         node = get_or_create_root(roots, path[0])
         for title in path[1:]:
             node = get_or_create_child(node, title)
